@@ -224,13 +224,19 @@ const SCHEMA={type:'OBJECT',properties:{questions:{type:'ARRAY',items:{type:'OBJ
   explanationOthers:{type:'OBJECT',properties:{A:STR,B:STR,C:STR,D:STR}}
  },required:['id','topic','question','options','correctAnswer','explanationCorrect','explanationOthers']}}},required:['questions']};
 async function callGemini(prompt,key){
-  let res;
-  try{
-    res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`,{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],
-        generationConfig:{temperature:0.7,maxOutputTokens:16384,responseMimeType:'application/json',responseSchema:SCHEMA,thinkingConfig:{thinkingBudget:0}}})});
-  }catch(e){throw new Error('No se pudo conectar con Gemini. Revisa tu conexión a internet.')}
+  const url=`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`;
+  const send=async cfg=>{
+    try{return await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:cfg})})}
+    catch(e){throw new Error('No se pudo conectar con Gemini. Revisa tu conexión a internet.')}
+  };
+  // Gemini 3.x: usar thinkingLevel (no thinkingBudget) y NO modificar temperature/topP/topK.
+  const base={maxOutputTokens:16384,responseMimeType:'application/json',responseSchema:SCHEMA};
+  let res=await send({...base,thinkingConfig:{thinkingLevel:'LOW'}});
+  if(res.status===400){ // reintento sin thinkingConfig si el modelo lo rechaza (y no es un problema de clave)
+    const t=await res.clone().json().catch(()=>({}));
+    if(!/API key/i.test((t.error&&t.error.message)||''))res=await send(base);
+  }
   const data=await res.json().catch(()=>({}));
   if(!res.ok){
     const m=(data.error&&data.error.message)||('Error HTTP '+res.status);
