@@ -88,8 +88,8 @@ ul{padding-left:20px}li{margin:4px 0}
 <div id="home">
 <div class="card">
 <h2>Material de estudio</h2>
-<div class="drop" id="drop">Arrastra tus PDFs aquí o haz clic para seleccionarlos<br><small>Hasta 100 MB por archivo · se procesan en tu navegador</small>
-<input type="file" id="file" accept=".pdf,application/pdf" multiple hidden></div>
+<div class="drop" id="drop">Arrastra tus PDFs aquí o haz clic para seleccionarlos<br><small>Hasta 100 MB por archivo · se procesan en tu navegador</small></div>
+<input type="file" id="file" accept=".pdf,application/pdf,.PDF" multiple style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" tabindex="-1">
 <div id="status" class="spin hide"></div>
 <h2 style="margin-top:20px">Mis PDFs guardados</h2>
 <div id="selinfo" style="color:var(--mut);font-size:14px"></div>
@@ -124,7 +124,17 @@ ul{padding-left:20px}li{margin:4px 0}
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const WORKER_URL='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+let workerReady=null;
+function ensureWorker(){
+  if(typeof pdfjsLib==='undefined')throw new Error('No se cargó pdf.js (revisa tu internet o si algo bloquea cdnjs.cloudflare.com).');
+  if(!workerReady)workerReady=(async()=>{
+    try{const r=await fetch(WORKER_URL);if(!r.ok)throw new Error('http '+r.status);
+      pdfjsLib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([await r.text()],{type:'text/javascript'}))}
+    catch(e){pdfjsLib.GlobalWorkerOptions.workerSrc=WORKER_URL}
+  })();
+  return workerReady;
+}
 const CATS=['General','Clínica','Evaluación Nutricia','Deportiva','Bromatología'];
 let docs=[],picked=new Set(),N=10,MODE='Mixto',Q=[],idx=0,hits=0,chosen=null,checked=false,missed=[];
 try{docs=JSON.parse(localStorage.getItem('nl_docs')||'[]')}catch(e){docs=[]}
@@ -133,6 +143,7 @@ function save(){try{localStorage.setItem('nl_docs',JSON.stringify(docs))}catch(e
 
 // ---------- PDF extraction ----------
 async function extract(file){
+  await ensureWorker();
   const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
   let t='';
   for(let i=1;i<=pdf.numPages;i++){const p=await pdf.getPage(i);const c=await p.getTextContent();t+=c.items.map(x=>x.str).join(' ')+'\n'}
@@ -147,9 +158,9 @@ async function handle(files){
     st.textContent='Procesando '+f.name+'…';
     try{
       const r=await extract(f);
-      docs.unshift({id:crypto.randomUUID(),original_filename:f.name,alias:f.name.replace(/\.pdf$/i,''),category:'General',page_count:r.pages,extracted_text:r.text,created_at:new Date().toISOString(),scanned:r.text.length/r.pages<50});
+      docs.unshift({id:(window.crypto&&crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(36).slice(2)),original_filename:f.name,alias:f.name.replace(/\.pdf$/i,''),category:'General',page_count:r.pages,extracted_text:r.text,created_at:new Date().toISOString(),scanned:r.text.length/r.pages<50});
       picked.add(docs[0].id);
-    }catch(e){alert('No se pudo leer '+f.name)}
+    }catch(e){console.error(e);alert('No se pudo leer '+f.name+': '+((e&&e.message)||e))}
   }
   st.classList.add('hide');save();render();
 }
@@ -157,6 +168,7 @@ const drop=$('#drop'),fi=$('#file');
 drop.onclick=()=>fi.click();fi.onchange=()=>{handle([...fi.files]);fi.value=''};
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};drop.ondragleave=()=>drop.classList.remove('over');
 drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');handle([...e.dataTransfer.files])};
+['dragover','drop'].forEach(ev=>window.addEventListener(ev,e=>e.preventDefault()));
 
 // ---------- Library ----------
 function render(){
@@ -227,19 +239,29 @@ function extractJSON(raw){
   }
 }
 
+const STR={type:'STRING'};
+const SCHEMA={type:'OBJECT',properties:{questions:{type:'ARRAY',items:{type:'OBJECT',properties:{
+  id:{type:'INTEGER'},topic:STR,question:STR,
+  options:{type:'OBJECT',properties:{A:STR,B:STR,C:STR,D:STR},required:['A','B','C','D']},
+  correctAnswer:{type:'STRING',enum:['A','B','C','D']},
+  explanationCorrect:STR,
+  explanationOthers:{type:'OBJECT',properties:{A:STR,B:STR,C:STR,D:STR}}
+ },required:['id','topic','question','options','correctAnswer','explanationCorrect','explanationOthers']}}},required:['questions']};
+
 async function callGemini(prompt,key){
   const url=`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`;
-  let res;
-  try{
-    res=await fetch(url,{
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({
-        contents:[{role:'user',parts:[{text:prompt}]}],
-        generationConfig:{maxOutputTokens:16384,responseMimeType:'application/json'}
-      })
-    });
-  }catch(e){throw new Error('No se pudo conectar con Gemini. Revisa tu conexión a internet.')}
+  const send=async cfg=>{
+    try{return await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:cfg})})}
+    catch(e){throw new Error('No se pudo conectar con Gemini. Revisa tu conexión a internet.')}
+  };
+  // Gemini 3.x: thinkingLevel (no thinkingBudget); sin temperature/topP/topK.
+  const base={maxOutputTokens:16384,responseMimeType:'application/json',responseSchema:SCHEMA};
+  let res=await send({...base,thinkingConfig:{thinkingLevel:'LOW'}});
+  if(res.status===400){ // si el modelo rechaza thinkingConfig, reintenta sin él
+    const t=await res.clone().json().catch(()=>({}));
+    if(!/API key/i.test((t.error&&t.error.message)||''))res=await send(base);
+  }
   const data=await res.json().catch(()=>({}));
   if(!res.ok){
     const m=(data.error&&data.error.message)||('Error HTTP '+res.status);
@@ -270,10 +292,14 @@ Responde únicamente con este objeto JSON:
 
 MATERIAL:
 ${material}`;
-  const r=await callGemini(prompt,key);
-  const qs=(r&&r.questions)||[];
-  const ok=qs.filter(q=>q&&q.question&&q.options&&['A','B','C','D'].every(k=>q.options[k])&&'ABCD'.includes(q.correctAnswer));
-  if(!ok.length)throw new Error('La IA devolvió un formato inválido. Intenta de nuevo.');
+  let ok=[],lastErr;
+  for(let i=0;i<2&&!ok.length;i++){
+    try{
+      const r=await callGemini(prompt,key);
+      ok=((r&&r.questions)||[]).filter(q=>q&&q.question&&q.options&&['A','B','C','D'].every(k=>q.options[k])&&'ABCD'.includes(q.correctAnswer));
+    }catch(e){lastErr=e;if(!/JSON|formato/i.test(e.message))throw e}
+  }
+  if(!ok.length)throw lastErr||new Error('La IA devolvió un formato inválido. Intenta de nuevo.');
   return ok.slice(0,N);
 }
 $('#start').onclick=async()=>{
