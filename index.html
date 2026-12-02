@@ -111,7 +111,7 @@ ul{padding-left:20px}li{margin:4px 0}
 
 <div class="modal hide" id="keyModal"><div class="box">
 <h3>API Key de Google Gemini</h3>
-<p id="keyMsg">Pega tu clave para generar preguntas con Gemini (modelo gemini-2.5-flash).</p>
+<p id="keyMsg">Pega tu clave para generar preguntas con Gemini (modelo gemini-3.5-flash-lite).</p>
 <input id="keyInput" type="password" placeholder="AIza..." autocomplete="off" spellcheck="false">
 <p>Se guarda solo en el <code>localStorage</code> de este navegador. Consíguela gratis en <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>.</p>
 <div class="acts"><button class="btn o sm" id="keyDel">Quitar clave</button><button class="btn o sm" id="keyCancel">Cancelar</button><button class="btn sm" id="keySave">Guardar</button></div>
@@ -200,11 +200,11 @@ function sample(selected,max=35000){
   }).join('\n\n');
 }
 // ---------- API Key (localStorage) ----------
-const KEY_NAME='nl_gemini_key',GEMINI_MODEL='gemini-2.5-flash';
+const KEY_NAME='nl_gemini_key',GEMINI_MODEL='gemini-3.5-flash-lite';
 function getKey(){try{return localStorage.getItem(KEY_NAME)||''}catch(e){return ''}}
 function setKey(k){try{k?localStorage.setItem(KEY_NAME,k):localStorage.removeItem(KEY_NAME);return true}catch(e){return false}}
 function keyLabel(){$('#keyBtn').textContent=getKey()?'🔑 API Key ✓':'🔑 Configurar API Key'}
-function openKey(msg){$('#keyMsg').textContent=msg||'Pega tu clave para generar preguntas con Gemini (modelo gemini-2.5-flash).';$('#keyInput').value=getKey();$('#keyModal').classList.remove('hide');$('#keyInput').focus()}
+function openKey(msg){$('#keyMsg').textContent=msg||'Pega tu clave para generar preguntas con Gemini (modelo gemini-3.5-flash-lite).';$('#keyInput').value=getKey();$('#keyModal').classList.remove('hide');$('#keyInput').focus()}
 function closeKey(){$('#keyModal').classList.add('hide')}
 $('#keyBtn').onclick=()=>openKey();
 $('#keyCancel').onclick=closeKey;
