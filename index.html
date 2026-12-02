@@ -73,10 +73,15 @@ ul{padding-left:20px}li{margin:4px 0}
 .hide{display:none!important}
 .spin{text-align:center;padding:36px;color:var(--mut)}
 @media(max-width:560px){.hero{padding:24px 20px}.card{padding:18px}.sess{display:none}}
+.modal{position:fixed;inset:0;background:rgba(15,41,74,.45);display:grid;place-items:center;z-index:20;padding:16px}
+.modal .box{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:24px;width:min(440px,100%);box-shadow:0 20px 50px rgba(15,41,74,.3)}
+.modal h3{margin:0 0 8px;font-size:20px;color:var(--navy)}.modal p{margin:6px 0;color:var(--mut);font-size:14px}
+.modal input{width:100%;margin:12px 0}.modal .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.modal a{color:var(--navy2)}.nbar{display:flex;gap:10px;align-items:center}
 </style>
 </head>
 <body>
-<nav><div class="logo"><i>🎓</i>NutriLearn AI</div><div class="sess" id="sess">Modo invitado · datos guardados en este navegador</div></nav>
+<nav><div class="logo"><i>🎓</i>NutriLearn AI</div><div class="nbar"><div class="sess" id="sess">Modo invitado · datos guardados en este navegador</div><button class="btn o sm" id="keyBtn">🔑 Configurar API Key</button></div></nav>
 <main>
 <section class="hero"><h1>Aprende y domina la Nutrición con tus propios materiales</h1><p>Sube tus guías clínicas, tablas de alimentos, normas o apuntes en PDF y practica con casos reales y ejercicios interactivos.</p></section>
 
@@ -104,6 +109,13 @@ ul{padding-left:20px}li{margin:4px 0}
 <div id="results" class="hide"></div>
 </main>
 
+<div class="modal hide" id="keyModal"><div class="box">
+<h3>API Key de Google Gemini</h3>
+<p id="keyMsg">Pega tu clave para generar preguntas con Gemini (modelo gemini-2.5-flash).</p>
+<input id="keyInput" type="password" placeholder="AIza..." autocomplete="off" spellcheck="false">
+<p>Se guarda solo en el <code>localStorage</code> de este navegador. Consíguela gratis en <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>.</p>
+<div class="acts"><button class="btn o sm" id="keyDel">Quitar clave</button><button class="btn o sm" id="keyCancel">Cancelar</button><button class="btn sm" id="keySave">Guardar</button></div>
+</div></div>
 <aside class="drawer" id="drawer">
 <div class="top"><h2 style="margin:0">Calculadora Clínica</h2><button class="btn o sm" id="cclose">Cerrar</button></div>
 <div class="tabs" id="ctabs"></div><div id="cbody"></div>
@@ -187,10 +199,56 @@ function sample(selected,max=35000){
     return `### ${d.alias}\n${t.slice(0,frag)}\n[...]\n${t.slice(mid,mid+frag)}\n[...]\n${t.slice(L-frag)}`;
   }).join('\n\n');
 }
+// ---------- API Key (localStorage) ----------
+const KEY_NAME='nl_gemini_key',GEMINI_MODEL='gemini-2.5-flash';
+function getKey(){try{return localStorage.getItem(KEY_NAME)||''}catch(e){return ''}}
+function setKey(k){try{k?localStorage.setItem(KEY_NAME,k):localStorage.removeItem(KEY_NAME);return true}catch(e){return false}}
+function keyLabel(){$('#keyBtn').textContent=getKey()?'🔑 API Key ✓':'🔑 Configurar API Key'}
+function openKey(msg){$('#keyMsg').textContent=msg||'Pega tu clave para generar preguntas con Gemini (modelo gemini-2.5-flash).';$('#keyInput').value=getKey();$('#keyModal').classList.remove('hide');$('#keyInput').focus()}
+function closeKey(){$('#keyModal').classList.add('hide')}
+$('#keyBtn').onclick=()=>openKey();
+$('#keyCancel').onclick=closeKey;
+$('#keyModal').onclick=e=>{if(e.target.id==='keyModal')closeKey()};
+$('#keySave').onclick=()=>{const k=$('#keyInput').value.trim();if(!k){alert('Escribe una API Key o usa "Quitar clave".');return}
+  if(!setKey(k))alert('No se pudo guardar en localStorage (¿modo privado?). La clave no persistirá.');keyLabel();closeKey()};
+$('#keyDel').onclick=()=>{setKey('');$('#keyInput').value='';keyLabel()};
+keyLabel();
+
+// ---------- Gemini REST ----------
+const STR={type:'STRING'};
+const SCHEMA={type:'OBJECT',properties:{questions:{type:'ARRAY',items:{type:'OBJECT',properties:{
+  id:{type:'INTEGER'},topic:STR,question:STR,
+  options:{type:'OBJECT',properties:{A:STR,B:STR,C:STR,D:STR},required:['A','B','C','D']},
+  correctAnswer:{type:'STRING',enum:['A','B','C','D']},
+  explanationCorrect:STR,
+  explanationOthers:{type:'OBJECT',properties:{A:STR,B:STR,C:STR,D:STR}}
+ },required:['id','topic','question','options','correctAnswer','explanationCorrect','explanationOthers']}}},required:['questions']};
+async function callGemini(prompt,key){
+  let res;
+  try{
+    res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`,{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],
+        generationConfig:{temperature:0.7,maxOutputTokens:16384,responseMimeType:'application/json',responseSchema:SCHEMA,thinkingConfig:{thinkingBudget:0}}})});
+  }catch(e){throw new Error('No se pudo conectar con Gemini. Revisa tu conexión a internet.')}
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok){
+    const m=(data.error&&data.error.message)||('Error HTTP '+res.status);
+    if(res.status===400&&/API key/i.test(m)||res.status===403)throw new Error('API Key inválida o sin permisos. Revisa la clave en "Configurar API Key". ('+m+')');
+    if(res.status===429)throw new Error('Se alcanzó el límite de uso de Gemini. Espera un momento e intenta de nuevo.');
+    throw new Error('Gemini respondió con error: '+m);
+  }
+  const cand=data.candidates&&data.candidates[0];
+  if(!cand||!cand.content)throw new Error('Gemini no devolvió contenido'+(data.promptFeedback&&data.promptFeedback.blockReason?' (bloqueado: '+data.promptFeedback.blockReason+')':'')+'.');
+  if(cand.finishReason==='MAX_TOKENS')throw new Error('La respuesta se cortó por longitud. Prueba con menos preguntas.');
+  const txt=cand.content.parts.map(p=>p.text||'').join('').replace(/^\s*```(?:json)?/i,'').replace(/```\s*$/,'').trim();
+  try{return JSON.parse(txt)}catch(e){throw new Error('Gemini devolvió un JSON inválido. Intenta de nuevo.')}
+}
+
 // ---------- AI generation ----------
 async function generate(){
-  const sm=await claude.use('sample');
-  if(!sm)throw new Error('La generación con IA no está disponible en esta vista. Abre la página desde tu cuenta de Claude.');
+  const key=getKey();
+  if(!key)throw new Error('Falta la API Key de Gemini. Usa el botón "Configurar API Key".');
   const material=sample(docs.filter(d=>picked.has(d.id)));
   const modeTxt={'Casos Clínicos':'Todas las preguntas deben ser casos clínicos realistas con datos antropométricos, bioquímicos, clínicos o dietéticos (peso, talla, kcal consumidas vs. meta) y, cuando aplique, diagnóstico nutricio en formato PES (Problema relacionado con Etiología evidenciado por Signos/Síntomas) o SOAP.','Repaso Conceptual':'Todas las preguntas deben ser de teoría, rutas metabólicas, puntos de corte y normas.','Mixto':'Combina casos clínicos y preguntas conceptuales aproximadamente al 50%.'}[MODE];
   const prompt=`Eres profesor titular de Nutrición Clínica y Ciencias de los Alimentos.
@@ -203,13 +261,14 @@ Responde SOLO con JSON válido, sin markdown, con esta forma:
 
 MATERIAL:
 ${material}`;
-  const r=await sm.json(prompt,{modelTier:'default',cache:false});
+  const r=await callGemini(prompt,key);
   const qs=(r&&r.questions)||[];
   const ok=qs.filter(q=>q&&q.question&&q.options&&['A','B','C','D'].every(k=>q.options[k])&&'ABCD'.includes(q.correctAnswer));
   if(!ok.length)throw new Error('La IA devolvió un formato inválido. Intenta de nuevo.');
   return ok.slice(0,N);
 }
 $('#start').onclick=async()=>{
+  if(!getKey()){openKey('Para generar preguntas, primero configura tu API Key de Gemini.');return}
   $('#home').classList.add('hide');$('#results').classList.add('hide');
   const qz=$('#quiz');qz.classList.remove('hide');qz.innerHTML='<div class="card spin">Generando tu práctica con IA… puede tardar un momento.</div>';
   try{Q=await generate();idx=0;hits=0;missed=[];play()}
