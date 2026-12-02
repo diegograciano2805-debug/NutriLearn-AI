@@ -135,8 +135,12 @@ function save(){try{localStorage.setItem('nl_docs',JSON.stringify(docs))}catch(e
 async function extract(file){
   const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
   let t='';
-  for(let i=1;i<=pdf.numPages;i++){const p=await pdf.getPage(i);const c=await p.getTextContent();t+=c.items.map(x=>x.str).join(' ')+'\n'}
-  t=t.replace(/[ \t]+/g,' ').replace(/\n\s*\n+/g,'\n').trim();
+  for(let i=1;i<=pdf.numPages;i++){const p=await pdf.getPage(i);const c=await p.getTextContent();t+=c.items.map(x=>x.str).join(' ')+'
+'}
+  t=t.replace(/[ 	]+/g,' ').replace(/
+\s*
++/g,'
+').trim();
   return{pages:pdf.numPages,text:t};
 }
 async function handle(files){
@@ -190,14 +194,25 @@ $('#modes').onclick=e=>{const b=e.target.closest('[data-m]');if(!b)return;MODE=b
 // ---------- Stratified sampling ----------
 function sample(selected,max=35000){
   const total=selected.reduce((a,d)=>a+d.extracted_text.length,0);
-  if(total<=max)return selected.map(d=>`### ${d.alias}\n${d.extracted_text}`).join('\n\n');
+  if(total<=max)return selected.map(d=>`### ${d.alias}
+${d.extracted_text}`).join('
+
+');
   const per=Math.floor(max/selected.length),frag=Math.floor(per/3);
   return selected.map(d=>{
     const t=d.extracted_text,L=t.length;
-    if(L<=per)return `### ${d.alias}\n${t}`;
+    if(L<=per)return `### ${d.alias}
+${t}`;
     const mid=Math.floor(L/2-frag/2);
-    return `### ${d.alias}\n${t.slice(0,frag)}\n[...]\n${t.slice(mid,mid+frag)}\n[...]\n${t.slice(L-frag)}`;
-  }).join('\n\n');
+    return `### ${d.alias}
+${t.slice(0,frag)}
+[...]
+${t.slice(mid,mid+frag)}
+[...]
+${t.slice(L-frag)}`;
+  }).join('
+
+');
 }
 // ---------- API Key (localStorage) ----------
 const KEY_NAME='nl_gemini_key',GEMINI_MODEL='gemini-3.5-flash-lite';
@@ -222,14 +237,13 @@ function extractJSON(raw){
   clean=clean.slice(first,last+1);
   try{return JSON.parse(clean)}
   catch(e){
-    // Limpieza de caracteres de control o comas finales antes de cerrar llaves/corchetes
-    const fixed=clean.replace(/,\s*([}\]])/g,'$1').replace(/[\u0000-\u0019]+/g,' ');
+    const fixed=clean.replace(/,\s*([}\]])/g,'$1').replace(/[ -]+/g,' ');
     return JSON.parse(fixed);
   }
 }
 
 async function callGemini(prompt,key){
- const url=`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`;
+  const url=`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`;
   let res;
   try{
     res=await fetch(url,{
